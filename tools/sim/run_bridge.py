@@ -4,9 +4,12 @@ import argparse
 from typing import Any
 from multiprocessing import Queue
 
-from openpilot.tools.sim.bridge.metadrive.metadrive_bridge import MetaDriveBridge
+from openpilot.tools.agnos20.safety import setup_simulation
 
 def create_bridge(dual_camera, high_quality):
+  setup_simulation()
+  from openpilot.tools.sim.bridge.metadrive.metadrive_bridge import MetaDriveBridge
+
   queue: Any = Queue()
 
   simulator_bridge = MetaDriveBridge(dual_camera, high_quality)

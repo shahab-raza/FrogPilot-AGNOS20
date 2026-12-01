@@ -59,7 +59,11 @@ public:
   static void reboot() { std::system("sudo reboot"); }
   static void poweroff() { std::system("sudo poweroff"); }
   static void set_brightness(int percent) {
-    float max = std::stof(util::read_file("/sys/class/backlight/panel0-backlight/max_brightness"));
+    const std::string max_brightness = util::read_file("/sys/class/backlight/panel0-backlight/max_brightness");
+    if (max_brightness.empty()) {
+      return;
+    }
+    float max = std::stof(max_brightness);
     std::ofstream("/sys/class/backlight/panel0-backlight/brightness") << int(percent * (max / 100.0f)) << "\n";
   }
   static void set_display_power(bool on) {

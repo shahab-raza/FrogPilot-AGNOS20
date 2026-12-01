@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
 
-exec ./launch_chffrplus.sh
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$DIR/launch_chffrplus.sh" "$@"

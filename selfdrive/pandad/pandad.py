@@ -171,4 +171,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-  main()
+  raise SystemExit("Panda access is disabled in the AGNOS 20.6 experiment.")

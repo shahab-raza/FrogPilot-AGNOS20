@@ -21,12 +21,14 @@ from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_I
 from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.system.version import get_build_metadata, terms_version, training_version
 from openpilot.system.hardware.hw import Paths
+from openpilot.tools.agnos20.safety import setup_simulation
 
 from openpilot.frogpilot.common import frogpilot_functions, frogpilot_paths, frogpilot_variables
 
 
 def manager_init() -> None:
-  save_bootlog()
+  if os.getenv("SIMULATION") != "1":
+    save_bootlog()
 
   build_metadata = get_build_metadata()
 
@@ -137,8 +139,8 @@ def manager_thread() -> None:
 
   if dongle_id in (None, UNREGISTERED_DONGLE_ID) or not all(c in string.hexdigits for c in dongle_id):
     ignore += ["manage_athenad", "uploader"]
-  if os.getenv("NOBOARD") is not None:
-    ignore.append("pandad")
+  # Use the simulator's private MSGQ namespace, without Panda or the TCP bridge.
+  ignore += ["pandad", "_pandad", "updated", "bridge", "webrtcd", "webjoystick"]
   ignore += [x for x in os.getenv("BLOCK", "").split(",") if len(x) > 0]
 
   sm = messaging.SubMaster(['deviceState', 'carParams', 'pandaStates'], poll='deviceState')
@@ -212,6 +214,9 @@ def manager_thread() -> None:
 
 
 def main() -> None:
+  if os.getenv("SIMULATION") != "1" or os.getenv("NOBOARD") != "1" or not os.getenv("FROGPILOT_SIM_ROOT"):
+    sys.exit("The experimental manager requires the host simulation launcher.")
+  setup_simulation()
   manager_init()
   if os.getenv("PREPAREONLY") is not None:
     return
@@ -227,20 +232,7 @@ def main() -> None:
   finally:
     manager_cleanup()
 
-  params = Params()
-  if params.get_bool("DoUninstall"):
-    cloudlog.warning("uninstalling")
-    frogpilot_functions.uninstall_frogpilot()
-  elif params.get_bool("DoReboot"):
-    cloudlog.warning("reboot")
-    HARDWARE.reboot()
-  elif params.get_bool("DoShutdown"):
-    cloudlog.warning("shutdown")
-    HARDWARE.shutdown()
-  # FrogPilot variables
-  elif params.get_bool("DoSoftReboot"):
-    cloudlog.warning("soft reboot")
-    frogpilot_functions.soft_reboot()
+  # Shutdown and reboot requests end the simulation. The host remains running.
 
 
 if __name__ == "__main__":

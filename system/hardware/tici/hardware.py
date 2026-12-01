@@ -71,6 +71,17 @@ def affine_irq(val, action):
   for i in irqs:
     sudo_write(str(val), f"/proc/irq/{i}/smp_affinity_list")
 
+def ina231_sensor(root: Path = Path("/sys/class/hwmon")) -> Path:
+  # The hwmon index varies with driver probe order.
+  for name_file in sorted(root.glob("hwmon*/name")):
+    try:
+      if name_file.read_text().strip() == "ina231":
+        return name_file.parent
+    except FileNotFoundError:
+      continue
+  raise FileNotFoundError(f"INA231 sensor was not found under {root}")
+
+
 @lru_cache
 def get_device_type():
   # lru_cache and cache can cause memory leaks when used in classes
@@ -117,11 +128,11 @@ class Tici(HardwareBase):
     return self.get_cmdline()['androidboot.serialno']
 
   def get_voltage(self):
-    with open("/sys/class/hwmon/hwmon1/in1_input") as f:
+    with (ina231_sensor() / "in1_input").open() as f:
       return int(f.read())
 
   def get_current(self):
-    with open("/sys/class/hwmon/hwmon1/curr1_input") as f:
+    with (ina231_sensor() / "curr1_input").open() as f:
       return int(f.read())
 
   def set_ir_power(self, percent: int):
@@ -312,7 +323,10 @@ class Tici(HardwareBase):
 
 
   def get_current_power_draw(self):
-    return (self.read_param_file("/sys/class/hwmon/hwmon1/power1_input", int) / 1e6)
+    try:
+      return self.read_param_file(ina231_sensor() / "power1_input", int) / 1e6
+    except FileNotFoundError:
+      return 0.0
 
   def get_som_power_draw(self):
     return (self.read_param_file("/sys/class/power_supply/bms/voltage_now", int) * self.read_param_file("/sys/class/power_supply/bms/current_now", int) / 1e12)

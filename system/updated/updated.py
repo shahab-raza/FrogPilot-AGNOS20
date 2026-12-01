@@ -549,4 +549,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-  main()
+  raise SystemExit("Updates are disabled in the AGNOS 20.6 experiment.")

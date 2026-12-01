@@ -1,5 +1,7 @@
+import importlib.util
 import os
 import subprocess
+import shutil
 import sys
 import sysconfig
 import platform
@@ -12,8 +14,7 @@ SCons.Warnings.warningAsException(True)
 # pending upstream fix - https://github.com/SCons/scons/issues/4461
 #SetOption('warn', 'all')
 
-TICI = os.path.isfile('/TICI')
-AGNOS = TICI
+AGNOS = os.path.isfile('/AGNOS') or os.path.isfile('/TICI')
 
 Decider('MD5-timestamp')
 
@@ -75,7 +76,7 @@ elif arch == "aarch64" and AGNOS:
 assert arch in ["larch64", "aarch64", "x86_64", "Darwin"]
 
 lenv = {
-  "PATH": os.environ['PATH'],
+  "PATH": os.pathsep.join((os.path.dirname(sys.executable), os.environ["PATH"])),
   "PYTHONPATH": Dir("#frogpilot/third_party").abspath + ':' + Dir("#").abspath + ':' + Dir(f"#third_party/acados").abspath,
 
   "ACADOS_SOURCE_DIR": Dir("#third_party/acados").abspath,
@@ -248,35 +249,47 @@ qt_modules = ["Widgets", "Gui", "Core", "Network", "Concurrent", "DBus", "Xml"]
 qt_libs = []
 if arch == "Darwin":
   qt_env['QTDIR'] = f"{brew_prefix}/opt/qt@5"
-  qt_dirs = [
-    os.path.join(qt_env['QTDIR'], "include"),
-  ]
+  qt_bins = os.path.join(qt_env['QTDIR'], "bin")
+  qt_dirs = [os.path.join(qt_env['QTDIR'], "include")]
   qt_dirs += [f"{qt_env['QTDIR']}/include/Qt{m}" for m in qt_modules]
   qt_env["LINKFLAGS"] += ["-F" + os.path.join(qt_env['QTDIR'], "lib")]
   qt_env["FRAMEWORKS"] += [f"Qt{m}" for m in qt_modules] + ["OpenGL"]
-  qt_env.AppendENVPath('PATH', os.path.join(qt_env['QTDIR'], "bin"))
 else:
-  qt_install_prefix = subprocess.check_output(['qmake', '-query', 'QT_INSTALL_PREFIX'], encoding='utf8').strip()
-  qt_install_headers = subprocess.check_output(['qmake', '-query', 'QT_INSTALL_HEADERS'], encoding='utf8').strip()
+  qmake_override = os.environ.get("QMAKE")
+  qmake_candidates = [[qmake_override]] if qmake_override else [["qmake-qt5"], ["qmake5"], ["qmake"], ["qmake", "-qt=5"]]
+  for qmake in qmake_candidates:
+    try:
+      qt_version = subprocess.check_output([*qmake, "-query", "QT_VERSION"], text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+      continue
+    if qt_version.startswith("5."):
+      break
+  else:
+    Exit("Qt5 qmake is required. Set QMAKE to the Qt5 qmake executable.")
 
-  qt_env['QTDIR'] = qt_install_prefix
-  qt_dirs = [
-    f"{qt_install_headers}",
-  ]
+  qt_env['QTDIR'] = subprocess.check_output([*qmake, "-query", "QT_INSTALL_PREFIX"], text=True).strip()
+  qt_headers = subprocess.check_output([*qmake, "-query", "QT_INSTALL_HEADERS"], text=True).strip()
+  qt_bins = subprocess.check_output([*qmake, "-query", "QT_HOST_BINS"], text=True).strip()
+  qt_libdir = subprocess.check_output([*qmake, "-query", "QT_INSTALL_LIBS"], text=True).strip()
 
-  qt_gui_path = os.path.join(qt_install_headers, "QtGui")
-  qt_gui_dirs = [d for d in os.listdir(qt_gui_path) if os.path.isdir(os.path.join(qt_gui_path, d))]
-  qt_dirs += [f"{qt_install_headers}/QtGui/{qt_gui_dirs[0]}/QtGui", ] if qt_gui_dirs else []
-  qt_dirs += [f"{qt_install_headers}/Qt{m}" for m in qt_modules]
-
-  qt_libs = [f"Qt5{m}" for m in qt_modules]
+  qt_dirs = [qt_headers] + [os.path.join(qt_headers, f"Qt{m}") for m in qt_modules]
   if arch == "larch64":
-    qt_libs += ["GLESv2", "wayland-client"]
-    qt_env.PrependENVPath('PATH', Dir("#third_party/qt5/larch64/bin/").abspath)
-  elif arch != "Darwin":
-    qt_libs += ["GL"]
+    qt_private_gui = os.path.join(qt_headers, "QtGui", qt_version, "QtGui")
+    if not os.path.isdir(qt_private_gui):
+      Exit(f"Qt5 private Gui headers for {qt_version} are required: {qt_private_gui}")
+    qt_dirs.append(qt_private_gui)
+
+  qt_env.Prepend(LIBPATH=[qt_libdir])
+  qt_libs = [f"Qt5{m}" for m in qt_modules]
+  qt_libs += ["GLESv2", "wayland-client"] if arch == "larch64" else ["GL"]
+
+for tool in ("moc", "rcc", "lrelease"):
+  if not os.access(os.path.join(qt_bins, tool), os.X_OK):
+    Exit(f"Missing Qt5 tool {tool} in {qt_bins}")
 qt_env['QT3DIR'] = qt_env['QTDIR']
 qt_env.Tool('qt3')
+qt_env['QT3_BINPATH'] = qt_bins
+qt_env.PrependENVPath('PATH', qt_bins)
 
 qt_env['CPPPATH'] += qt_dirs + ["#third_party/qrcode"]
 qt_flags = [
@@ -303,6 +316,18 @@ if GetOption("clazy"):
   qt_env['ENV']['CLAZY_CHECKS'] = ','.join(checks)
 
 Export('env', 'qt_env', 'arch', 'real_arch')
+
+# Use the native libzmq for C++ IPC. pyzmq's bundled library is a separate dependency.
+# System installs without pkg-config metadata can still use the compiler's default search paths.
+if AGNOS and importlib.util.find_spec("zeromq") is not None:
+  from zeromq import INCLUDE_DIR, LIB_DIR
+  for build_env in (env, envCython, qt_env):
+    build_env.Prepend(CPPPATH=[str(INCLUDE_DIR)], LIBPATH=[str(LIB_DIR)])
+elif shutil.which("pkg-config") and subprocess.call(["pkg-config", "--exists", "libzmq"]) == 0:
+  zmq_flags = subprocess.check_output(["pkg-config", "--cflags-only-I", "--libs-only-L", "libzmq"], text=True)
+  # Clones above share the same native dependency locations.
+  for build_env in (env, envCython, qt_env):
+    build_env.MergeFlags(zmq_flags)
 
 # Build common module
 SConscript(['common/SConscript'])

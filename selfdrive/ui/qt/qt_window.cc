@@ -14,8 +14,15 @@ void setMainWindow(QWidget *w) {
   w->show();
 
 #ifdef QCOM2
+  // The AGNOS bench UI can use Qt's offscreen platform without a compositor.
+  if (QGuiApplication::platformName() == "offscreen") {
+    return;
+  }
   QPlatformNativeInterface *native = QGuiApplication::platformNativeInterface();
   wl_surface *s = reinterpret_cast<wl_surface*>(native->nativeResourceForWindow("surface", w->windowHandle()));
+  if (s == nullptr) {
+    qFatal("FrogPilot requires a Qt Wayland surface on this device");
+  }
   wl_surface_set_buffer_transform(s, WL_OUTPUT_TRANSFORM_270);
   wl_surface_commit(s);
 

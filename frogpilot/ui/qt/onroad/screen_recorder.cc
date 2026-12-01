@@ -1,6 +1,6 @@
 #include "frogpilot/ui/qt/onroad/screen_recorder.h"
 
-#ifdef QCOM2
+#if defined(QCOM2) && !defined(FROGPILOT_AGNOS20_BENCH)
 
 #include <link.h>
 #include <poll.h>

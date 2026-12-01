@@ -13,6 +13,8 @@
 
 </div>
 
+> **AGNOS 20.6 experiment.** This branch is for host simulation and physically disconnected Comma 3X bench testing only. See the [launch restrictions and validation status](docs/AGNOS_20_6_EXPERIMENT.md).
+
 **FrogPilot** is a bleeding-edge, highly customizable fork of [openpilot](#new-to-openpilot) for comma devices. It packs advanced features and cutting-edge experiments that often arrive long before official releases, and lets you tune how your car brakes, looks, sounds, speeds up, and steers. As a highly experimental and unofficial version of openpilot, **FrogPilot** should *always* be used with caution!
 
 <a id="new-to-openpilot"></a>
