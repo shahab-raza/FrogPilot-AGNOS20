@@ -13,7 +13,8 @@
 #include <QOpenGLWidget>
 #include <QThread>
 
-#ifdef QCOM2
+#if defined(QCOM2) && !defined(FROGPILOT_AGNOS20_BENCH)
+#define CAMERA_USE_EGL_IMAGE
 #define EGL_EGLEXT_PROTOTYPES
 #define EGL_NO_X11
 #define GL_TEXTURE_EXTERNAL_OES 0x8D65
@@ -63,7 +64,7 @@ protected:
   std::unique_ptr<QOpenGLShaderProgram> program;
   QColor bg = QColor("#000000");
 
-#ifdef QCOM2
+#ifdef CAMERA_USE_EGL_IMAGE
   std::map<int, EGLImageKHR> egl_images;
 #endif
 

@@ -92,6 +92,9 @@ void setQtSurfaceFormat() {
   fmt.setRenderableType(QSurfaceFormat::OpenGL);
 #else
   fmt.setRenderableType(QSurfaceFormat::OpenGLES);
+#ifdef FROGPILOT_AGNOS20_BENCH
+  fmt.setVersion(3, 0);
+#endif
 #endif
   fmt.setSamples(16);
   fmt.setStencilBufferSize(1);

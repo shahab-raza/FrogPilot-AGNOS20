@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <QApplication>
+#include <QMatrix4x4>
 
 namespace {
 
@@ -27,7 +28,7 @@ const char frame_vertex_shader[] =
   "}\n";
 
 const char frame_fragment_shader[] =
-#ifdef QCOM2
+#ifdef CAMERA_USE_EGL_IMAGE
   "#version 300 es\n"
   "#extension GL_OES_EGL_image_external_essl3 : enable\n"
   "precision mediump float;\n"
@@ -57,6 +58,9 @@ const char frame_fragment_shader[] =
   "  float g = y - 0.344 * uv.x - 0.714 * uv.y;\n"
   "  float b = y + 1.772 * uv.x;\n"
   "  colorOut = vec4(r, g, b, 1.0);\n"
+#ifdef FROGPILOT_AGNOS20_BENCH
+  "  colorOut.rgb = pow(clamp(colorOut.rgb, 0.0, 1.0), vec3(1.0/1.28));\n"
+#endif
   "}\n";
 #endif
 
@@ -79,7 +83,7 @@ CameraWidget::~CameraWidget() {
     glDeleteVertexArrays(1, &frame_vao);
     glDeleteBuffers(1, &frame_vbo);
     glDeleteBuffers(1, &frame_ibo);
-#ifndef QCOM2
+#ifndef CAMERA_USE_EGL_IMAGE
     glDeleteTextures(2, textures);
 #endif
   }
@@ -137,7 +141,7 @@ void CameraWidget::initializeGL() {
 
   glUseProgram(program->programId());
 
-#ifdef QCOM2
+#ifdef CAMERA_USE_EGL_IMAGE
   glUniform1i(program->uniformLocation("uTexture"), 0);
 #else
   glGenTextures(2, textures);
@@ -170,7 +174,7 @@ void CameraWidget::stopVipcThread() {
     vipc_thread = nullptr;
   }
 
-#ifdef QCOM2
+#ifdef CAMERA_USE_EGL_IMAGE
   EGLDisplay egl_display = eglGetCurrentDisplay();
   assert(egl_display != EGL_NO_DISPLAY);
   for (auto &pair : egl_images) {
@@ -225,13 +229,14 @@ void CameraWidget::paintGL() {
   assert(frame != nullptr);
 
   auto frame_mat = calcFrameMatrix();
+  const QMatrix4x4 transform(frame_mat.v);
 
   glViewport(0, 0, glWidth(), glHeight());
   glBindVertexArray(frame_vao);
   glUseProgram(program->programId());
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
-#ifdef QCOM2
+#ifdef CAMERA_USE_EGL_IMAGE
   // no frame copy
   glActiveTexture(GL_TEXTURE0);
   glEGLImageTargetTexture2DOES(GL_TEXTURE_EXTERNAL_OES, egl_images[frame->idx]);
@@ -251,7 +256,7 @@ void CameraWidget::paintGL() {
   assert(glGetError() == GL_NO_ERROR);
 #endif
 
-  glUniformMatrix4fv(program->uniformLocation("uTransform"), 1, GL_TRUE, frame_mat.v);
+  glUniformMatrix4fv(program->uniformLocation("uTransform"), 1, GL_FALSE, transform.constData());
   glEnableVertexAttribArray(0);
   glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_BYTE, (const void *)0);
   glDisableVertexAttribArray(0);
@@ -268,7 +273,7 @@ void CameraWidget::vipcConnected(VisionIpcClient *vipc_client) {
   stream_height = vipc_client->buffers[0].height;
   stream_stride = vipc_client->buffers[0].stride;
 
-#ifdef QCOM2
+#ifdef CAMERA_USE_EGL_IMAGE
   EGLDisplay egl_display = eglGetCurrentDisplay();
   assert(egl_display != EGL_NO_DISPLAY);
   for (auto &pair : egl_images) {

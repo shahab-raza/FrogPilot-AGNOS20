@@ -104,6 +104,10 @@ void VisionBuf::import(){
 }
 
 void VisionBuf::init_cl(cl_device_id device_id, cl_context ctx) {
+#ifdef FROGPILOT_AGNOS20_BENCH
+  fputs("OpenCL imports are unavailable in the AGNOS 20.6 VisionIPC build\n", stderr);
+  abort();
+#else
   int err;
 
   assert(((uintptr_t)this->addr % DEVICE_PAGE_SIZE_CL) == 0);
@@ -118,6 +122,7 @@ void VisionBuf::init_cl(cl_device_id device_id, cl_context ctx) {
                               CL_MEM_USE_HOST_PTR | CL_MEM_EXT_HOST_PTR_QCOM,
                               this->len, &ion_cl, &err);
   assert(err == 0);
+#endif
 }
 
 
@@ -145,10 +150,12 @@ int VisionBuf::sync(int dir) {
 int VisionBuf::free() {
   int err = 0;
 
+#ifndef FROGPILOT_AGNOS20_BENCH
   if (this->buf_cl){
     err = clReleaseMemObject(this->buf_cl);
     if (err != 0) return err;
   }
+#endif
 
   err = munmap(this->addr, this->mmap_len);
   if (err != 0) return err;

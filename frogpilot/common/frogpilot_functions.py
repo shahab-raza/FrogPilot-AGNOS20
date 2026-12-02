@@ -172,7 +172,8 @@ def frogpilot_boot_functions(build_metadata, params):
 
   save_log_schema(build_metadata.openpilot.git_commit)
 
-  Process(target=boot_backup, args=(build_metadata,), daemon=True).start()
+  if os.environ.get("SIMULATION") != "1":
+    Process(target=boot_backup, args=(build_metadata,), daemon=True).start()
 
 
 def install_frogpilot():

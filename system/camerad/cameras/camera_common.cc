@@ -7,7 +7,7 @@
 #include "system/camerad/cameras/spectra.h"
 
 
-void CameraBuf::init(cl_device_id device_id, cl_context context, SpectraCamera *cam, VisionIpcServer * v, int frame_cnt, VisionStreamType type) {
+void CameraBuf::init(SpectraCamera *cam, VisionIpcServer * v, int frame_cnt, VisionStreamType type) {
   vipc_server = v;
   stream_type = type;
   frame_buf_count = frame_cnt;
@@ -21,9 +21,8 @@ void CameraBuf::init(cl_device_id device_id, cl_context context, SpectraCamera *
     const int raw_frame_size = (sensor->frame_height + sensor->extra_height) * sensor->frame_stride;
     for (int i = 0; i < frame_buf_count; i++) {
       camera_bufs_raw[i].allocate(raw_frame_size);
-      camera_bufs_raw[i].init_cl(device_id, context);
     }
-    LOGD("allocated %d CL buffers", frame_buf_count);
+    LOGD("allocated %d raw buffers", frame_buf_count);
   }
 
   // the encoder HW tells us the size it wants after setting it up.
@@ -81,7 +80,7 @@ float calculate_exposure_value(const CameraBuf *b, Rect ae_xywh, int x_skip, int
   unsigned int lum_total = 0;
   for (int y = ae_xywh.y; y < ae_xywh.y + ae_xywh.h; y += y_skip) {
     for (int x = ae_xywh.x; x < ae_xywh.x + ae_xywh.w; x += x_skip) {
-      uint8_t lum = pix_ptr[(y * b->out_img_width) + x];
+      uint8_t lum = pix_ptr[(y * b->cur_yuv_buf->stride) + x];
       lum_binning[lum]++;
       lum_total += 1;
     }

@@ -11,6 +11,8 @@ DEFAULT_DOWNLOAD_CACHE_ROOT = "/tmp/comma_download_cache"
 class Paths:
   @staticmethod
   def comma_home() -> str:
+    if PC and os.environ.get("SIMULATION") == "1" and (simulation_root := os.environ.get("FROGPILOT_SIM_ROOT")):
+      return simulation_root
     return os.path.join(str(Path.home()), ".comma" + os.environ.get("OPENPILOT_PREFIX", ""))
 
   @staticmethod

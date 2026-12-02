@@ -84,6 +84,11 @@ lenv = {
   "TERA_PATH": Dir("#").abspath + f"/third_party/acados/{arch}/t_renderer"
 }
 
+# Build steps import generated extensions and cache model compiler output.
+for variable in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "XDG_CACHE_HOME", "TMPDIR"):
+  if variable in os.environ:
+    lenv[variable] = os.environ[variable]
+
 rpath = []
 
 if arch == "larch64":
@@ -102,7 +107,7 @@ if arch == "larch64":
     "/usr/lib/aarch64-linux-gnu"
   ]
   cflags = ["-DQCOM2", "-mcpu=cortex-a57"]
-  cxxflags = ["-DQCOM2", "-mcpu=cortex-a57"]
+  cxxflags = ["-DQCOM2", "-DFROGPILOT_AGNOS20_BENCH", "-mcpu=cortex-a57"]
   rpath += ["/usr/local/lib"]
 else:
   cflags = []
@@ -273,15 +278,9 @@ else:
   qt_libdir = subprocess.check_output([*qmake, "-query", "QT_INSTALL_LIBS"], text=True).strip()
 
   qt_dirs = [qt_headers] + [os.path.join(qt_headers, f"Qt{m}") for m in qt_modules]
-  if arch == "larch64":
-    qt_private_gui = os.path.join(qt_headers, "QtGui", qt_version, "QtGui")
-    if not os.path.isdir(qt_private_gui):
-      Exit(f"Qt5 private Gui headers for {qt_version} are required: {qt_private_gui}")
-    qt_dirs.append(qt_private_gui)
-
   qt_env.Prepend(LIBPATH=[qt_libdir])
   qt_libs = [f"Qt5{m}" for m in qt_modules]
-  qt_libs += ["GLESv2", "wayland-client"] if arch == "larch64" else ["GL"]
+  qt_libs += ["GLESv2"] if arch == "larch64" else ["GL"]
 
 for tool in ("moc", "rcc", "lrelease"):
   if not os.access(os.path.join(qt_bins, tool), os.X_OK):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import os
 from openpilot.system.hardware import TICI
-os.environ['DEV'] = 'QCOM' if TICI else 'CPU'
+os.environ['DEV'] = 'CPU'
 from tinygrad.tensor import Tensor
 from tinygrad.dtype import dtypes
 import time
@@ -16,14 +16,13 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.realtime import config_realtime_process
 from openpilot.common.transformations.model import dmonitoringmodel_intrinsics
 from openpilot.common.transformations.camera import _ar_ox_fisheye, _os_fisheye
-from openpilot.selfdrive.modeld.models.commonmodel_pyx import CLContext, MonitoringModelFrame
 from openpilot.selfdrive.modeld.parse_model_outputs import sigmoid, safe_exp
-from openpilot.selfdrive.modeld.runners.tinygrad_helpers import qcom_tensor_from_opencl_address
 
 PROCESS_NAME = "selfdrive.modeld.dmonitoringmodeld"
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 MODEL_PKL_PATH = Path(__file__).parent / 'models/dmonitoring_model_tinygrad.pkl'
 METADATA_PATH = Path(__file__).parent / 'models/dmonitoring_model_metadata.pkl'
+LUMA_SHAPE = (960, 1440)
 
 
 class ModelState:
@@ -36,7 +35,16 @@ class ModelState:
       self.input_shapes = model_metadata['input_shapes']
       self.output_slices = model_metadata['output_slices']
 
-    self.frame = MonitoringModelFrame(cl_ctx)
+    self.frame = None
+    if cl_ctx is None:
+      from openpilot.selfdrive.modeld.models.dm_warp_pyx import warp_luma
+      if np.prod(self.input_shapes['input_img']) != np.prod(LUMA_SHAPE):
+        raise ValueError("Unexpected luma input shape in driver model")
+      self.warp_luma = warp_luma
+      self.luma = np.empty(LUMA_SHAPE, dtype=np.uint8)
+    else:
+      from openpilot.selfdrive.modeld.models.commonmodel_pyx import MonitoringModelFrame
+      self.frame = MonitoringModelFrame(cl_ctx)
     self.numpy_inputs = {
       'calib': np.zeros(self.input_shapes['calib'], dtype=np.float32),
     }
@@ -50,16 +58,17 @@ class ModelState:
 
     t1 = time.perf_counter()
 
-    input_img_cl = self.frame.prepare(buf, transform.flatten())
-    if TICI:
-      # The imgs tensors are backed by opencl memory, only need init once
-      if 'input_img' not in self.tensor_inputs:
-        self.tensor_inputs['input_img'] = qcom_tensor_from_opencl_address(input_img_cl.mem_address, self.input_shapes['input_img'], dtype=dtypes.uint8)
+    if self.frame is None:
+      self.warp_luma(buf.data, buf.width, buf.height, buf.stride, buf.uv_offset, transform, self.luma)
+      luma = self.luma
     else:
-      self.tensor_inputs['input_img'] = Tensor(self.frame.buffer_from_cl(input_img_cl).reshape(self.input_shapes['input_img']), dtype=dtypes.uint8).realize()
-
+      input_img_cl = self.frame.prepare(buf, transform.flatten())
+      luma = self.frame.buffer_from_cl(input_img_cl)
+    self.tensor_inputs['input_img'] = Tensor(luma.reshape(self.input_shapes['input_img']), dtype=dtypes.uint8).realize()
 
     output = self.model_run(**self.tensor_inputs).contiguous().realize().uop.base.buffer.numpy()
+    if self.frame is None and not np.isfinite(output).all():
+      raise ValueError("Driver model produced non-finite output")
 
     t2 = time.perf_counter()
     return output, t2 - t1
@@ -105,9 +114,17 @@ def get_driverstate_packet(model_output, frame_id: int, location_ts: int, exec_t
 
 
 def main():
+  if TICI:
+    from openpilot.tools.agnos20.safety import check_bench_runtime
+    check_bench_runtime()
+
   config_realtime_process(7, 5)
 
-  cl_context = CLContext()
+  if TICI:
+    cl_context = None
+  else:
+    from openpilot.selfdrive.modeld.models.commonmodel_pyx import CLContext
+    cl_context = CLContext()
   model = ModelState(cl_context)
   cloudlog.warning("models loaded, dmonitoringmodeld starting")
 
@@ -123,15 +140,19 @@ def main():
 
   calib = np.zeros(model.numpy_inputs['calib'].size, dtype=np.float32)
   model_transform = None
+  frame_size = None
 
   while True:
     buf = vipc_client.recv()
     if buf is None:
       continue
 
-    if model_transform is None:
+    if frame_size != (buf.width, buf.height):
+      frame_size = (buf.width, buf.height)
       cam = _os_fisheye if buf.width == _os_fisheye.width else _ar_ox_fisheye
-      model_transform = np.linalg.inv(np.dot(dmonitoringmodel_intrinsics, np.linalg.inv(cam.intrinsics))).astype(np.float32)
+      if TICI and frame_size != (cam.width, cam.height):
+        raise ValueError(f"Unsupported cabin frame size: {buf.width}x{buf.height}")
+      model_transform = np.linalg.inv(np.dot(dmonitoringmodel_intrinsics, np.linalg.inv(cam.intrinsics))).astype(np.float32, order='C')
 
     sm.update(0)
     if sm.updated["liveCalibration"]:

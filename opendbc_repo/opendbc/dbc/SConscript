@@ -1,7 +1,16 @@
 import os
+import sys
 from pathlib import Path
 
-env = Environment(ENV=os.environ)
+# The generators invoke sibling Python scripts, including in a source checkout
+# where opendbc may not be installed as a Python package.
+build_env = os.environ.copy()
+build_env["PATH"] = os.pathsep.join((os.path.dirname(sys.executable), build_env["PATH"]))
+python_path = [Dir("../..").abspath]
+if build_env.get("PYTHONPATH"):
+  python_path.append(build_env["PYTHONPATH"])
+build_env["PYTHONPATH"] = os.pathsep.join(python_path)
+env = Environment(ENV=build_env)
 
 generator = File("generator/generator.py")
 

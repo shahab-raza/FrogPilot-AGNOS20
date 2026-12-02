@@ -18,15 +18,12 @@ env.Command(
 )
 
 base_libs = [common, messaging, visionipc, transformations,
-             'm', 'OpenCL', 'ssl', 'crypto', 'pthread'] + qt_env["LIBS"]
-
-if arch == 'larch64':
-  base_libs += ['EGL']
-  qt_env.Append(CPPDEFINES=['FROGPILOT_AGNOS20_BENCH'])
+             'm', 'ssl', 'crypto', 'pthread'] + qt_env["LIBS"]
 
 if arch == "Darwin":
-  del base_libs[base_libs.index('OpenCL')]
   qt_env['FRAMEWORKS'] += ['OpenCL']
+elif arch != "larch64":
+  base_libs += ['OpenCL']
 
 # FIXME: remove this once we're on 5.15 (24.04)
 qt_env['CXXFLAGS'] += ["-Wno-deprecated-declarations"]

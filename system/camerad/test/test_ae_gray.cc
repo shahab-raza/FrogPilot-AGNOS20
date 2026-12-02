@@ -33,6 +33,7 @@ TEST_CASE("camera.test_calculate_exposure_value") {
   VisionBuf vb = {};
   uint8_t * fb_y = new uint8_t[W*H];
   vb.y = fb_y;
+  vb.stride = W;
   cb.cur_yuv_buf = &vb;
   cb.out_img_width = W;
   cb.out_img_height = H;
@@ -81,4 +82,17 @@ TEST_CASE("camera.test_calculate_exposure_value") {
   assert(passed);
 
   delete[] fb_y;
+}
+
+TEST_CASE("camera.exposure_uses_visible_luma_stride") {
+  uint8_t luma[] = {0, 0, 0, 0, 255, 255, 255, 255,
+                    128, 128, 128, 128, 255, 255, 255, 255};
+  VisionBuf vb = {};
+  vb.y = luma;
+  vb.stride = 8;
+  CameraBuf cb = {};
+  cb.cur_yuv_buf = &vb;
+  cb.out_img_width = 4;
+  cb.out_img_height = 2;
+  REQUIRE(calculate_exposure_value(&cb, {0, 1, 4, 1}, 1, 1) == 0.5f);
 }

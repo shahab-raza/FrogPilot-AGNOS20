@@ -1,6 +1,12 @@
 #include "selfdrive/ui/qt/qt_window.h"
 
 void setMainWindow(QWidget *w) {
+#ifdef FROGPILOT_AGNOS20_BENCH
+  if (QGuiApplication::platformName() == "eglfs") {
+    w->showFullScreen();
+    return;
+  }
+#endif
   const float scale = util::getenv("SCALE", 1.0f);
   const QSize sz = QGuiApplication::primaryScreen()->size();
 
@@ -13,7 +19,7 @@ void setMainWindow(QWidget *w) {
   }
   w->show();
 
-#ifdef QCOM2
+#if defined(QCOM2) && !defined(FROGPILOT_AGNOS20_BENCH)
   // The AGNOS bench UI can use Qt's offscreen platform without a compositor.
   if (QGuiApplication::platformName() == "offscreen") {
     return;

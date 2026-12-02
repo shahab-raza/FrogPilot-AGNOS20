@@ -8,33 +8,36 @@ lenvCython = envCython.Clone()
 libs = [cereal, messaging, visionipc, gpucommon, common, 'capnp', 'kj', 'pthread']
 frameworks = []
 
-common_src = [
-  "models/commonmodel.cc",
-  "transforms/loadyuv.cc",
-  "transforms/transform.cc",
-]
+dm_env = envCython.Clone()
+# Match the separate float operations in the legacy luma transform.
+dm_env.Append(CCFLAGS=['-ffp-contract=off'])
+dm_env.Program('models/dm_warp_pyx.so', 'models/dm_warp_pyx.pyx', LIBS=['m'])
 
-# OpenCL is a framework on Mac
-if arch == "Darwin":
-  frameworks += ['OpenCL']
-else:
-  libs += ['OpenCL']
+# The AGNOS 20.6 bench uses direct NV12 inputs. Keep the OpenCL model
+# extensions for host simulation and replay.
+if arch != "larch64":
+  common_src = [
+    "models/commonmodel.cc",
+    "transforms/loadyuv.cc",
+    "transforms/transform.cc",
+  ]
 
-# Set path definitions
-for pathdef, fn in {'TRANSFORM': 'transforms/transform.cl', 'LOADYUV': 'transforms/loadyuv.cl'}.items():
-  for xenv in (lenv, lenvCython):
-    xenv['CXXFLAGS'].append(f'-D{pathdef}_PATH=\\"{File(fn).abspath}\\"')
+  # OpenCL is a framework on Mac
+  if arch == "Darwin":
+    frameworks += ['OpenCL']
+  else:
+    libs += ['OpenCL']
 
-# Compile cython
-cython_libs = envCython["LIBS"] + libs
-commonmodel_lib = lenv.Library('commonmodel', common_src)
-lenvCython.Program('models/commonmodel_pyx.so', 'models/commonmodel_pyx.pyx', LIBS=[commonmodel_lib, *cython_libs], FRAMEWORKS=frameworks)
+  # Set path definitions
+  for pathdef, fn in {'TRANSFORM': 'transforms/transform.cl', 'LOADYUV': 'transforms/loadyuv.cl'}.items():
+    for xenv in (lenv, lenvCython):
+      xenv['CXXFLAGS'].append(f'-D{pathdef}_PATH=\\"{File(fn).abspath}\\"')
 
-# FrogPilot variables
-if arch == "larch64":
-  thneed_env = env.Clone()
-  thneed_env.Prepend(LIBPATH=["#frogpilot/common/model_runners"], RPATH=[thneed_env.Literal('\\$$ORIGIN')])
-  thneed_env.SharedLibrary("#frogpilot/common/model_runners/thneed_runner", "#frogpilot/common/model_runners/thneed_runner.cc", LIBS=["thneed", "OpenCL"])
+  # Compile cython
+  cython_libs = envCython["LIBS"] + libs
+  commonmodel_lib = lenv.Library('commonmodel', common_src)
+  lenvCython.Program('models/commonmodel_pyx.so', 'models/commonmodel_pyx.pyx', LIBS=[commonmodel_lib, *cython_libs], FRAMEWORKS=frameworks)
+
 
 tinygrad_files = ["#"+x for x in glob.glob(env.Dir("#tinygrad_repo").relpath + "/**", recursive=True, root_dir=env.Dir("#").abspath) if 'pycache' not in x]
 
@@ -57,7 +60,7 @@ def tg_compile(flags, model_name):
 # Compile small models
 for model_name in ['dmonitoring_model']:
   flags = {
-    'larch64': 'DEV=QCOM FLOAT16=1 NOLOCALS=1 IMAGE=2 JIT_BATCH_SIZE=0',
+    'larch64': 'DEV=CPU',
     'Darwin': f'DEV=CPU HOME={os.path.expanduser("~")}', # tinygrad calls brew which needs a $HOME in the env
   }.get(arch, 'DEV=CPU CPU_LLVM=1')
   tg_compile(flags, model_name)
