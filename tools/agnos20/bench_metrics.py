@@ -41,6 +41,7 @@ def latency_summary(values: list[float]) -> dict:
 
 def driver_metrics(path: Path) -> dict:
   services: dict[str, list[float]] = defaultdict(list)
+  publication_times: dict[str, list[int]] = defaultdict(list)
   latency: dict[str, list[float]] = defaultdict(list)
   camera_times: dict[int, float] = {}
   model_times: dict[int, float] = {}
@@ -51,6 +52,8 @@ def driver_metrics(path: Path) -> dict:
       sample = json.loads(line)
       service, observed = sample["service"], sample["observed"]
       services[service].append(observed)
+      if sample.get("published_ns", 0) > 0:
+        publication_times[service].append(sample["published_ns"])
       if service == "driverCameraState":
         camera_times[sample["frame"]] = observed
         latency["camera_processing"].append(sample["processing_ms"])
@@ -66,7 +69,18 @@ def driver_metrics(path: Path) -> dict:
   rates = {}
   for service, times in services.items():
     span = times[-1] - times[0]
-    rates[service] = {"samples": len(times), "observed_hz": round((len(times) - 1) / span, 2) if span > 0 else None}
+    rate = {"samples": len(times), "observed_hz": round((len(times) - 1) / span, 2) if span > 0 else None}
+    published = publication_times[service]
+    # Compare producer timestamps only within the same service.
+    gaps = [later - earlier for earlier, later in zip(published, published[1:], strict=False)]
+    if gaps and min(gaps) > 0:
+      rate["published_hz"] = round(len(gaps) * 1e9 / (published[-1] - published[0]), 2)
+      rate["publish_gap_ms"] = latency_summary([gap / 1e6 for gap in gaps])
+    rates[service] = rate
+
+  for service, frame_times in (("driverCameraState", camera_times), ("driverStateV2", model_times)):
+    if frame_times:
+      rates[service]["missing_frame_ids"] = max(frame_times) - min(frame_times) + 1 - len(frame_times)
 
   return {
     "rates": rates,

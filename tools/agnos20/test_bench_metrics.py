@@ -32,14 +32,18 @@ def test_bench_report_summary(tmp_path):
   }
 
   measurements = [
-    {"service": "driverCameraState", "frame": 10, "observed": 10.0, "processing_ms": 20.0},
-    {"service": "driverCameraState", "frame": 11, "observed": 10.05, "processing_ms": 30.0},
+    {"service": "driverCameraState", "frame": 9, "observed": 10.0, "published_ns": 3_000_000_000, "processing_ms": 20.0},
+    {"service": "driverCameraState", "frame": 11, "observed": 10.05, "published_ns": 3_100_000_000, "processing_ms": 30.0},
     {"service": "driverStateV2", "frame": 11, "observed": 10.20, "processing_ms": 125.0},
   ]
   path = tmp_path / "metrics.jsonl"
   path.write_text("".join(json.dumps(sample) + "\n" for sample in measurements) + "{")
   result = driver_metrics(path)
-  assert result["rates"]["driverCameraState"] == {"samples": 2, "observed_hz": 20.0}
+  assert result["rates"]["driverCameraState"] == {
+    "samples": 2, "observed_hz": 20.0, "published_hz": 10.0, "missing_frame_ids": 1,
+    "publish_gap_ms": {"samples": 1, "p50_ms": 100.0, "p95_ms": 100.0, "max_ms": 100.0},
+  }
+  assert result["rates"]["driverStateV2"] == {"samples": 1, "observed_hz": None, "missing_frame_ids": 0}
   assert result["latency"]["camera_processing"] == {"samples": 2, "p50_ms": 25.0, "p95_ms": 30.0, "max_ms": 30.0}
   assert result["paired_frames"] == 1
   assert result["latency"]["camera_to_model_observed"]["max_ms"] == 150.0
