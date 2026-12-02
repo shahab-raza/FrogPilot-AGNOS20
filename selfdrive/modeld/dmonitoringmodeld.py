@@ -35,21 +35,25 @@ class ModelState:
       self.input_shapes = model_metadata['input_shapes']
       self.output_slices = model_metadata['output_slices']
 
+    self.numpy_inputs = {
+      'calib': np.zeros(self.input_shapes['calib'], dtype=np.float32),
+    }
+    self.tensor_inputs = {k: Tensor(v, device='NPY').realize() for k,v in self.numpy_inputs.items()}
+
     self.frame = None
     if cl_ctx is None:
       from openpilot.selfdrive.modeld.models.dm_warp_pyx import warp_luma
       if np.prod(self.input_shapes['input_img']) != np.prod(LUMA_SHAPE):
         raise ValueError("Unexpected luma input shape in driver model")
       self.warp_luma = warp_luma
-      self.luma = np.empty(LUMA_SHAPE, dtype=np.uint8)
+      # Warp directly into Tinygrad's aligned CPU input. Keep the tensor alive
+      # and read back completed inference before reusing its buffer.
+      input_img = Tensor.empty(*self.input_shapes['input_img'], device='CPU', dtype=dtypes.uint8).realize()
+      self.tensor_inputs['input_img'] = input_img
+      self.luma = np.frombuffer(input_img._buffer().as_buffer(force_zero_copy=True), dtype=np.uint8).reshape(LUMA_SHAPE)
     else:
       from openpilot.selfdrive.modeld.models.commonmodel_pyx import MonitoringModelFrame
       self.frame = MonitoringModelFrame(cl_ctx)
-    self.numpy_inputs = {
-      'calib': np.zeros(self.input_shapes['calib'], dtype=np.float32),
-    }
-
-    self.tensor_inputs = {k: Tensor(v, device='NPY').realize() for k,v in self.numpy_inputs.items()}
     with open(MODEL_PKL_PATH, "rb") as f:
       self.model_run = pickle.load(f)
 
@@ -60,11 +64,10 @@ class ModelState:
 
     if self.frame is None:
       self.warp_luma(buf.data, buf.width, buf.height, buf.stride, buf.uv_offset, transform, self.luma)
-      luma = self.luma
     else:
       input_img_cl = self.frame.prepare(buf, transform.flatten())
       luma = self.frame.buffer_from_cl(input_img_cl)
-    self.tensor_inputs['input_img'] = Tensor(luma.reshape(self.input_shapes['input_img']), dtype=dtypes.uint8).realize()
+      self.tensor_inputs['input_img'] = Tensor(luma.reshape(self.input_shapes['input_img']), dtype=dtypes.uint8).realize()
 
     output = self.model_run(**self.tensor_inputs).contiguous().realize().uop.base.buffer.numpy()
     if self.frame is None and not np.isfinite(output).all():

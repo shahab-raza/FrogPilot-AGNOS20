@@ -44,6 +44,30 @@ def opencl_warp():
   return cl, context, queue, cl.Program(context, kernel_src).build().warpPerspective
 
 
+@pytest.mark.parametrize("matrix", [
+  [[1, 0, -0.015625], [0, 1, 3.015625], [0, 0, 1]],
+  [[-2, 0, 14.0625], [0, 1.5, -0.5], [0, 0, 2]],
+  [[1, 0.125, -1], [-0.125, 1, 1], [0.03125, 0, 1]],
+])
+def test_warp_rounding_and_projective_fallback(opencl_warp, matrix):
+  cl, context, queue, kernel = opencl_warp
+  width, height, stride, uv_offset = 8, 6, 12, 80
+  frame = np.random.default_rng(87).integers(0, 256, uv_offset + height // 2 * stride, dtype=np.uint8)
+  projection = np.array(matrix, dtype=np.float32)
+  actual = np.empty((10, 12), np.uint8)
+  expected = np.empty_like(actual)
+  warp_luma(frame, width, height, stride, uv_offset, projection, actual)
+
+  src = cl.Buffer(context, cl.mem_flags.READ_ONLY | cl.mem_flags.COPY_HOST_PTR, hostbuf=frame)
+  dst = cl.Buffer(context, cl.mem_flags.WRITE_ONLY, expected.nbytes)
+  transform = cl.Buffer(context, cl.mem_flags.READ_ONLY | cl.mem_flags.COPY_HOST_PTR, hostbuf=projection)
+  iw, ih, row = map(np.int32, (width, height, stride))
+  ow, oh, zero, one = map(np.int32, (12, 10, 0, 1))
+  kernel(queue, (12, 10), None, src, row, one, zero, ih, iw, dst, ow, zero, oh, ow, transform)
+  cl.enqueue_copy(queue, expected, dst).wait()
+  np.testing.assert_array_equal(actual, expected)
+
+
 @pytest.mark.parametrize(("camera", "stride", "uv_offset"), [
   (_ar_ox_fisheye, 2048, 2490368),
   (_os_fisheye, 1408, 1081344),
@@ -105,6 +129,8 @@ def test_same_driver_predictions_through_visionipc(opencl_warp, camera, stride, 
   frame = np.random.default_rng(129).integers(0, 256, uv_offset + height // 2 * stride, dtype=np.uint8)
   matrix = np.linalg.inv(dmonitoringmodel_intrinsics @ np.linalg.inv(camera.intrinsics)).astype(np.float32)
   calib = np.array([0.01, -0.02, 0.03], dtype=np.float32)
+  inverted = np.bitwise_xor(frame, 255)
+  inputs = [(frame, calib), (inverted, calib), (inverted, -calib), (frame, -calib), (frame, calib)]
 
   with TemporaryDirectory(prefix="msgq_dm-parity-", dir="/dev/shm") as ipc_dir:
     monkeypatch.delenv("ZMQ", raising=False)
@@ -115,14 +141,21 @@ def test_same_driver_predictions_through_visionipc(opencl_warp, camera, stride, 
     server.start_listener()
     client = VisionIpcClient("camerad", stream, True, context)
     assert client.connect(True)
-    server.send(stream, frame, frame_id=17, timestamp_sof=100, timestamp_eof=125)
-    buf = client.recv(1000)
-    assert buf is not None
-    assert (buf.width, buf.height, buf.stride, buf.uv_offset) == (width, height, stride, uv_offset)
-    assert (client.frame_id, client.timestamp_sof, client.timestamp_eof) == (17, 100, 125)
+    legacy, direct = ModelState(context), ModelState(None)
+    predictions = []
+    for frame_id, (image, rpy) in enumerate(inputs, start=17):
+      server.send(stream, image, frame_id=frame_id, timestamp_sof=100, timestamp_eof=125)
+      buf = client.recv(1000)
+      assert buf is not None
+      assert (buf.width, buf.height, buf.stride, buf.uv_offset) == (width, height, stride, uv_offset)
+      assert (client.frame_id, client.timestamp_sof, client.timestamp_eof) == (frame_id, 100, 125)
 
-    old, _ = ModelState(context).run(buf, calib, matrix)
-    new, _ = ModelState(None).run(buf, calib, matrix)
-    assert np.isfinite(new).all()
-    np.testing.assert_array_equal(new, old)
+      old, _ = legacy.run(buf, rpy, matrix)
+      new, _ = direct.run(buf, rpy, matrix)
+      assert np.isfinite(new).all()
+      np.testing.assert_array_equal(new, old)
+      predictions.append(new.copy())
+    np.testing.assert_array_equal(predictions[0], predictions[-1])
+    assert not np.array_equal(predictions[0], predictions[1])
+    assert not np.array_equal(predictions[1], predictions[2])
     del buf, client, server
